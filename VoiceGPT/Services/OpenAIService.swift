@@ -19,8 +19,8 @@ private struct ModelChatEnvelope: Codable {
 @Observable
 final class OpenAIService {
     static let chatModel: Model = "gpt-5.4"
-    static let defaultSpeechVoice = AudioSpeechQuery.AudioSpeechVoice.alloy.rawValue
-    static let supportedSpeechVoices = AudioSpeechQuery.AudioSpeechVoice.allCases.map(\.rawValue)
+    static let defaultSpeechVoice = RealtimeSpeechClient.defaultVoice
+    static let supportedSpeechVoices = RealtimeSpeechClient.supportedVoices
 
     private static let memoryAwareSystemPrompt = """
     You are VoiceGPT, a warm, concise voice assistant.
@@ -39,12 +39,13 @@ final class OpenAIService {
     """
 
     private var client: OpenAI?
+    private var speechClient: RealtimeSpeechClient?
 
     var hasKey: Bool { client != nil }
 
     func configure(apiKey: String) {
-        guard !apiKey.isEmpty else { client = nil; return }
-        client = OpenAI(apiToken: apiKey)
+        client = apiKey.isEmpty ? nil : OpenAI(apiToken: apiKey)
+        speechClient = apiKey.isEmpty ? nil : RealtimeSpeechClient(apiKey: apiKey)
     }
 
     func transcribe(audioURL: URL) async throws -> String {
@@ -53,10 +54,13 @@ final class OpenAIService {
         let query = AudioTranscriptionQuery(
             file: data,
             fileType: .m4a,
-            model: .whisper_1
+            model: "gpt-transcribe",
+            responseFormat: .json
         )
         let result = try await client.audioTranscriptions(query: query)
-        return result.text
+        let transcript = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !transcript.isEmpty else { throw VoiceGPTError.emptyTranscript }
+        return transcript
     }
 
     func chat(history: [Message], personalContext: String, chatbotPersonality: String) async throws -> OpenAIChatResponse {
@@ -161,31 +165,21 @@ final class OpenAIService {
     }
 
     func speak(text: String, voice speechVoice: String) async throws -> Data {
-        guard let client else { throw VoiceGPTError.noAPIKey }
-        let query = AudioSpeechQuery(
-            model: .tts_1,
-            input: text,
-            voice: Self.speechVoice(for: speechVoice),
-            responseFormat: .mp3,
-            speed: 1.0
-        )
-        let result = try await client.audioCreateSpeech(query: query)
-        return result.audio
-    }
-
-    private static func speechVoice(for rawValue: String) -> AudioSpeechQuery.AudioSpeechVoice {
-        AudioSpeechQuery.AudioSpeechVoice(rawValue: rawValue) ?? .alloy
+        guard let speechClient else { throw VoiceGPTError.noAPIKey }
+        return try await speechClient.speak(text: text, voice: speechVoice)
     }
 }
 
 enum VoiceGPTError: LocalizedError {
     case noAPIKey
     case emptyResponse
+    case emptyTranscript
 
     var errorDescription: String? {
         switch self {
         case .noAPIKey: return "No API key set. Add your OpenAI key in Settings."
         case .emptyResponse: return "Received an empty response from the model."
+        case .emptyTranscript: return "No speech was detected. Try holding the button while you speak."
         }
     }
 }

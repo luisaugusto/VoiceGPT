@@ -1,14 +1,14 @@
 # VoiceGPT
 
-A voice-first AI chat app for iOS 26, built with SwiftUI and SwiftData. Hold the push-to-talk button to speak, and VoiceGPT will transcribe your voice with Whisper, generate a reply with GPT-5.4, speak it back with OpenAI TTS, and keep your conversations local with no iCloud sync.
+A voice-first AI chat app for iOS 26, built with SwiftUI and SwiftData. Hold the push-to-talk button to speak, and VoiceGPT will transcribe your voice with GPT Transcribe, generate a reply with GPT-5.4, speak it back with OpenAI Realtime, and keep your conversations local with no iCloud sync.
 
 ## Features
 
 - **Push-to-talk voice input** — hold to record, release to send, with microphone permission handling
-- **OpenAI Whisper** transcription (speech → text)
+- **GPT Transcribe** transcription (speech → text)
 - **GPT-5.4** chat with persistent personal context and optional chatbot personality instructions
 - **Automatic memory capture** — durable preferences and details can be appended to personal context after a chat response
-- **OpenAI TTS** playback with a selectable assistant voice
+- **OpenAI Realtime** playback with a selectable assistant voice; the transcript remains readable if audio fails
 - **Conversation history** — slide-in pane with search, generated conversation titles, previews, and deletion flow
 - **Liquid Glass design** — iOS 26 materials, radial gradient wallpaper, breathing animations, and system-driven light/dark appearance
 - **Local-first privacy posture** — API key stored in the iOS Keychain, temporary recordings stored under complete file protection and cleaned up after transcription, and conversations/preferences stored on-device only via SwiftData
@@ -50,8 +50,8 @@ graph TD;
     MV --> VM[AppViewModel - Observable state and orchestration];
 
     VM --> AR[AudioRecorder - AVAudioRecorder wrapper];
-    VM --> OA[OpenAIService - Whisper, GPT, title generation, TTS];
-    VM --> AP[AVAudioPlayer - TTS playback];
+    VM --> OA[OpenAIService - GPT Transcribe, GPT, title generation, TTS];
+    VM --> AP[AVAudioPlayer - speech playback];
     AR --> SF[SecureFileStore - Protected temporary audio files];
 
     SS -.->|Bindable| AS[(AppSettings - SwiftData)];
@@ -100,7 +100,7 @@ sequenceDiagram
     participant AppViewModel
     participant AudioRecorder
     participant SecureFileStore
-    participant OpenAIService as OpenAIService (MacPaw SDK)
+    participant OpenAIService as OpenAIService (MacPaw SDK + Realtime WebSocket)
     participant SwiftData
     participant AVAudioPlayer
 
@@ -115,7 +115,7 @@ sequenceDiagram
     AppViewModel->>AudioRecorder: stopRecording() returns audioURL
     Note over AppViewModel: pttState = .thinking
 
-    AppViewModel->>OpenAIService: transcribe(audioURL) with Whisper
+    AppViewModel->>OpenAIService: transcribe(audioURL) with GPT Transcribe
     OpenAIService-->>AppViewModel: userText
 
     AppViewModel->>SwiftData: insert user Message
@@ -128,11 +128,11 @@ sequenceDiagram
     AppViewModel->>SwiftData: insert assistant Message
     AppViewModel->>OpenAIService: generate title for first exchange when needed
 
-    AppViewModel->>OpenAIService: speak(assistantText, selected voice) with TTS
-    OpenAIService-->>AppViewModel: mp3 Data
+    AppViewModel->>OpenAIService: speak(assistantText, selected voice) with Realtime speech
+    OpenAIService-->>AppViewModel: WAV data
     AppViewModel->>SecureFileStore: delete temporary recording
 
-    AppViewModel->>AVAudioPlayer: play(mp3 Data)
+    AppViewModel->>AVAudioPlayer: play(WAV data)
     AVAudioPlayer-->>AppViewModel: audioPlayerDidFinishPlaying
     Note over AppViewModel: pttState = .idle
 ```
@@ -167,7 +167,8 @@ VoiceGPT/
 │   ├── Services/
 │   │   ├── AudioRecorder.swift  # AVAudioRecorder wrapper (@Observable)
 │   │   ├── KeychainStore.swift  # This-device-only OpenAI API-key storage
-│   │   ├── OpenAIService.swift  # Whisper + GPT-5.4 + memory parsing + titles + TTS
+│   │   ├── OpenAIService.swift  # GPT Transcribe + GPT-5.4 + memory parsing + titles + Realtime speech
+│   │   ├── RealtimeSpeechClient.swift # Realtime audio output and PCM-to-WAV assembly
 │   │   └── SecureFileStore.swift # Protected, non-backed-up temporary audio location
 │   ├── ViewModels/
 │   │   └── AppViewModel.swift   # PTT state machine, conversation orchestration, deletion, memory updates
@@ -180,7 +181,7 @@ VoiceGPT/
 │       ├── MessageBubbleView.swift # Chat bubbles + thinking indicator
 │       ├── HistoryPane.swift    # Left-slide searchable conversation history + deletion
 │       └── SettingsSheet.swift  # Bottom modal: API key, context, personality, voice
-├── VoiceGPTTests/               # Unit tests for parsing, memory, search, deletion, and titles
+├── VoiceGPTTests/               # Unit tests for parsing, memory, search, deletion, titles, and audio handling
 └── VoiceGPTUITests/             # UI test targets (skipped in CI test workflow)
 ```
 
@@ -212,7 +213,10 @@ VoiceGPT/
 
 | Package | Purpose |
 |---|---|
-| [MacPaw/OpenAI](https://github.com/MacPaw/OpenAI) | Whisper transcription, GPT chat, title generation, and TTS |
+| [MacPaw/OpenAI](https://github.com/MacPaw/OpenAI) | GPT Transcribe, GPT chat, and title generation |
+
+
+Speech uses a per-reply Realtime WebSocket (`gpt-realtime-2.1-mini`), with no conversation history sent to that speech session. Previously selected voices that are unavailable in Realtime fall back to Alloy until you choose another voice.
 
 ---
 
