@@ -129,7 +129,10 @@ struct SettingsSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             label("Assistant Voice")
 
-            Picker("Assistant Voice", selection: $settings.speechVoice) {
+            Picker("Assistant Voice", selection: Binding(
+                get: { RealtimeSpeechClient.resolvedVoice(settings.speechVoice) },
+                set: { settings.speechVoice = $0 }
+            )) {
                 ForEach(OpenAIService.supportedSpeechVoices, id: \.self) { voice in
                     Text(voice.capitalized).tag(voice)
                 }

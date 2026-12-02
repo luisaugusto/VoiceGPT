@@ -69,8 +69,10 @@ final class AppViewModel: NSObject {
                     firstAssistantResponse: assistantText
                 )
 
-                let audioData = try await openAI.speak(text: assistantText, voice: settings.speechVoice)
-                await MainActor.run { playAudio(data: audioData) }
+                await playReply(
+                    synthesize: { try await self.openAI.speak(text: assistantText, voice: settings.speechVoice) },
+                    play: { try self.playAudio(data: $0) }
+                )
 
             } catch {
                 await MainActor.run {
@@ -183,34 +185,49 @@ final class AppViewModel: NSObject {
         return uniqueMessages[0].role == "user" && uniqueMessages[1].role == "assistant"
     }
 
-    private func playAudio(data: Data) {
-        var playbackURL: URL?
+    // The assistant message is already in the conversation when playback starts.
+    func playReply(synthesize: () async throws -> Data, play: (Data) throws -> Void) async {
         do {
-            let url = try SecureFileStore.uniqueFileURL(fileExtension: "mp3")
-            playbackURL = url
-            try SecureFileStore.write(data, to: url)
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-            try AVAudioSession.sharedInstance().setActive(true)
-            audioPlayer = try AVAudioPlayer(contentsOf: url)
-            playerDelegate = AudioPlayerDelegate { [weak self] in
-                SecureFileStore.removeItem(at: url)
-                self?.pttState = .idle
-            }
-            audioPlayer?.delegate = playerDelegate
-            audioPlayer?.play()
+            let audio = try await synthesize()
+            try play(audio)
         } catch {
-            if let playbackURL {
-                SecureFileStore.removeItem(at: playbackURL)
-            }
+            errorMessage = "Couldn’t play the spoken reply. You can still read it in the conversation."
             pttState = .idle
         }
     }
+
+    private func playAudio(data: Data) throws {
+        let player = try AVAudioPlayer(data: data)
+        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        try AVAudioSession.sharedInstance().setActive(true)
+
+        let delegate = AudioPlayerDelegate { [weak self] in
+            self?.audioPlayer = nil
+            self?.playerDelegate = nil
+            self?.pttState = .idle
+        }
+        audioPlayer = player
+        playerDelegate = delegate
+        player.delegate = delegate
+        guard player.play() else {
+            audioPlayer = nil
+            playerDelegate = nil
+            throw PlaybackError.couldNotStart
+        }
+    }
+}
+
+private enum PlaybackError: Error {
+    case couldNotStart
 }
 
 private final class AudioPlayerDelegate: NSObject, AVAudioPlayerDelegate {
     private let onFinish: () -> Void
     init(onFinish: @escaping () -> Void) { self.onFinish = onFinish }
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        onFinish()
+    }
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
         onFinish()
     }
 }
