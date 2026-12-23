@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/MacPaw/OpenAI.git",
       "state" : {
-        "revision" : "397a601acc6592f0005155a46dc1c5068e92a76d",
-        "version" : "0.4.9"
+        "revision" : "2380cac1addee523d3d02798dd6a07d60972b7d9",
+        "version" : "0.7.0"
       }
     },
     {
